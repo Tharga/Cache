@@ -216,7 +216,15 @@ builder.Services.AddCache(o =>
 
 ### Dropping and invalidating by key parts
 
-`DropAsync` and `InvalidateAsync` with key parts, or with an empty key (every entry of a type), need the persist to find entries. That works for `IMemory` and `IFile`. The `IRedis` and `IMongoDB` persists throw a `NotSupportedException` naming the backend; drop or invalidate a single entry by its full key there.
+`DropAsync` and `InvalidateAsync` with key parts, or with an empty key (every entry of a type), find the matching entries in the persist and drop or invalidate each of them. Every persist supports it:
+
+```csharp
+await cache.DropAsync<MyData>(KeyBuilder.Set("Tenant", "42")); // every MyData entry cached with Tenant=42
+await cache.DropAsync<MyData>(KeyBuilder.Empty);                // every MyData entry
+```
+
+- `IMongoDB` stores an entry's key parts with it. An entry written by a version before 1.3 has none, so it is found by type but not by key parts until it is cached again.
+- `IRedis` scans the type's keys on every primary server (`SCAN`, not `KEYS`) and reads each entry to match its key parts, so a drop by key parts costs a read per entry of that type.
 
 ### Mixing Backends
 

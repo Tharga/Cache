@@ -2,6 +2,8 @@
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Tharga.Cache.Core;
 using Tharga.MongoDB;
@@ -10,6 +12,9 @@ namespace Tharga.Cache.MongoDB;
 
 internal class MongoDB : IMongoDB
 {
+    private const string KeyPartName = "k";
+    private const string KeyPartValue = "v";
+
     private readonly ILogger<MongoDB> _logger;
     private readonly ICollectionProvider _collectionProvider;
     private readonly MongoDBCacheOptions _options;
@@ -34,23 +39,46 @@ internal class MongoDB : IMongoDB
                 return null;
             }
 
-            return new CacheItem<T>()
-            {
-                KeyParts = key.KeyParts,
-                CreateTime = item.CreateTime,
-                Data = JsonSerializer.Deserialize<T>(item.Data),
-                FreshSpan = item.FreshSpan,
-                UpdateTime = item.UpdateTime,
-                LoadDuration = item.LoadDuration,
-            };
+            return ToCacheItem<T>(item, key.KeyParts);
         }
 
         return null;
     }
 
-    public IAsyncEnumerable<(Key Key, CacheItem<T> CacheItem)> FindAsync<T>(Key key)
+    public async IAsyncEnumerable<(Key Key, CacheItem<T> CacheItem)> FindAsync<T>(Key key)
     {
-        throw new NotSupportedException("Finding cached items by key parts is not supported by the MongoDB persist, so dropping or invalidating by key parts (or every entry of a type) is not available on it. Drop or invalidate a single entry by its full key instead.");
+        var collection = GetCollection();
+        await foreach (var item in collection.GetAsync(FindFilter<T>(key)))
+        {
+            var keyParts = item.KeyParts ?? [];
+            yield return (new Key(item.Id, keyParts), ToCacheItem<T>(item, keyParts));
+        }
+    }
+
+    /// <summary>
+    /// Every entry of <typeparamref name="T"/> that carries all of the key's parts. The id prefix is the type name that
+    /// every cache key starts with, and the stored type is matched by full name, whatever assembly version wrote it.
+    /// </summary>
+    internal static FilterDefinition<CacheEntity> FindFilter<T>(Key key)
+    {
+        var builder = Builders<CacheEntity>.Filter;
+        var typeName = builder.Regex(x => x.Id, new BsonRegularExpression($"^{Regex.Escape(typeof(T).Name)}\\."));
+        var storedType = builder.Regex(x => x.Type, new BsonRegularExpression($"^{Regex.Escape(typeof(T).FullName ?? typeof(T).Name)},"));
+        var keyParts = (key?.KeyParts ?? []).Select(x => builder.ElemMatch<KeyValuePair<string, string>>(nameof(CacheEntity.KeyParts), new BsonDocument { { KeyPartName, x.Key }, { KeyPartValue, x.Value } }));
+        return builder.And(new[] { typeName, storedType }.Concat(keyParts));
+    }
+
+    private static CacheItem<T> ToCacheItem<T>(CacheEntity item, Dictionary<string, string> keyParts)
+    {
+        return new CacheItem<T>
+        {
+            KeyParts = keyParts,
+            CreateTime = item.CreateTime,
+            Data = JsonSerializer.Deserialize<T>(item.Data),
+            FreshSpan = item.FreshSpan,
+            UpdateTime = item.UpdateTime,
+            LoadDuration = item.LoadDuration,
+        };
     }
 
     public async Task SetAsync<T>(Key key, CacheItem<T> cacheItem, bool staleWhileRevalidate)
@@ -72,7 +100,8 @@ internal class MongoDB : IMongoDB
             FreshSpan = cacheItem.FreshSpan,
             UpdateTime = cacheItem.UpdateTime,
             StaleWhileRevalidate = staleWhileRevalidate,
-            LoadDuration = cacheItem.LoadDuration
+            LoadDuration = cacheItem.LoadDuration,
+            KeyParts = cacheItem.KeyParts is { Count: > 0 } ? cacheItem.KeyParts : null
         };
 
         var collection = GetCollection();

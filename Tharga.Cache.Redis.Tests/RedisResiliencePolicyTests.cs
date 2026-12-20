@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Polly;
 using Polly.CircuitBreaker;
 using Xunit;

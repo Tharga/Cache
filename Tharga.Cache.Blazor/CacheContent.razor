@@ -71,10 +71,27 @@
         }
     }
 
+    private const string CopyTextIdentifier = "clipboard.copyText";
+
     private async Task CopyAction()
     {
         if (string.IsNullOrWhiteSpace(_json)) return;
-        await Js.InvokeVoidAsync("clipboard.copyText", _json);
+
+        try
+        {
+            await Js.InvokeVoidAsync(CopyTextIdentifier, _json);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            NotificationService.Notify(new NotificationMessage
+            {
+                Summary = "Content could not be copied.",
+                Detail = e.Message,
+                Severity = NotificationSeverity.Warning
+            });
+            return;
+        }
+
         NotificationService.Notify(new NotificationMessage
         {
             Summary = "Content copied.",

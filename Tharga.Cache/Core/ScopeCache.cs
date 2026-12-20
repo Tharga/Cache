@@ -13,7 +13,7 @@ internal sealed class ScopeCache : CacheBase, IScopeCache, IDisposable
     private readonly Memory _store;
 
     public ScopeCache(CacheOptions options, ILoggerFactory loggerFactory = null)
-        : this(new ScopeStore(options, loggerFactory), options, loggerFactory?.CreateLogger("Tharga.Cache.Cache"))
+        : this(new ScopeStore(ValidateOptions(options), loggerFactory), options, loggerFactory?.CreateLogger("Tharga.Cache.Cache"))
     {
     }
 

@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+﻿using AwesomeAssertions;
 using Moq;
 using Tharga.Cache.Core;
 using Tharga.Cache.Persist;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Tharga.Cache.Core;
 using Tharga.Cache.Persist;
 using Tharga.Cache.Tests.Helper;

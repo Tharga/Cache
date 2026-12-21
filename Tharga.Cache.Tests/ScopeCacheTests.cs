@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -83,11 +83,27 @@ public class ScopeCacheTests
         (await eternal.PeekAsync<string>("current-context")).Should().BeNull();
     }
 
-    private static ServiceProvider BuildProvider()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void An_invalid_MaxConcurrentFetchCount_is_reported_like_the_other_caches(int maxConcurrentFetchCount)
+    {
+        //Arrange
+        using var provider = BuildProvider(o => o.MaxConcurrentFetchCount = maxConcurrentFetchCount);
+        using var scope = provider.CreateScope();
+
+        //Act
+        var act = () => scope.ServiceProvider.GetRequiredService<IScopeCache>();
+
+        //Assert
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{nameof(CacheOptions.MaxConcurrentFetchCount)}*");
+    }
+
+    private static ServiceProvider BuildProvider(Action<CacheOptions> options = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddCache();
+        services.AddCache(options);
         return services.BuildServiceProvider();
     }
 }

@@ -12,6 +12,8 @@ namespace Tharga.Cache.Redis;
 
 internal class Redis : IRedis
 {
+    private static readonly char[] GlobCharacters = ['\\', '*', '?', '[', ']'];
+
     private readonly IServiceProvider _serviceProvider;
     private readonly IHostEnvironment _hostEnvironment;
     private readonly RedisCacheOptions _options;
@@ -71,9 +73,59 @@ internal class Redis : IRedis
         return requestedKeys.Select((key, index) => (key, items[index])).ToArray();
     }
 
-    public IAsyncEnumerable<(Key Key, CacheItem<T> CacheItem)> FindAsync<T>(Key key)
+    public async IAsyncEnumerable<(Key Key, CacheItem<T> CacheItem)> FindAsync<T>(Key key)
     {
-        throw new NotSupportedException("Finding cached items by key parts is not supported by the Redis persist, so dropping or invalidating by key parts (or every entry of a type) is not available on it. Drop or invalidate a single entry by its full key instead.");
+        var found = await _resiliencePolicy.ExecuteAsync(() => FindCoreAsync<T>(key?.KeyParts ?? []));
+        foreach (var item in found)
+        {
+            yield return item;
+        }
+    }
+
+    /// <summary>
+    /// Scans every primary server for the keys of <typeparamref name="T"/>, the type name every cache key starts with, and
+    /// keeps the entries whose stored key parts include all of <paramref name="keyParts"/>.
+    /// </summary>
+    private async Task<IReadOnlyList<(Key Key, CacheItem<T> CacheItem)>> FindCoreAsync<T>(Dictionary<string, string> keyParts)
+    {
+        var result = new List<(Key Key, CacheItem<T> CacheItem)>();
+        var redisConnection = await GetConnection();
+        if (redisConnection.Multiplexer == null) return result;
+
+        var db = redisConnection.Multiplexer.GetDatabase();
+        var pattern = $"{EscapePattern(typeof(T).Name)}.*";
+        foreach (var server in redisConnection.Multiplexer.GetServers().Where(x => x.IsConnected && !x.IsReplica))
+        {
+            await foreach (var redisKey in server.KeysAsync(db.Database, pattern))
+            {
+                var item = TryDeserialize<T>((await db.StringGetAsync(redisKey)).ToString());
+                if (item?.KeyParts == null) continue;
+                if (!keyParts.All(x => item.KeyParts.TryGetValue(x.Key, out var value) && value == x.Value)) continue;
+
+                result.Add((new Key(redisKey.ToString(), item.KeyParts), item));
+            }
+        }
+
+        return result;
+    }
+
+    private static CacheItem<T> TryDeserialize<T>(string data)
+    {
+        if (string.IsNullOrEmpty(data)) return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<CacheItem<T>>(data);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string EscapePattern(string value)
+    {
+        return GlobCharacters.Aggregate(value, (current, c) => current.Replace(c.ToString(), $"\\{c}"));
     }
 
     public async Task SetAsync<T>(Key key, CacheItem<T> cacheItem, bool staleWhileRevalidate)

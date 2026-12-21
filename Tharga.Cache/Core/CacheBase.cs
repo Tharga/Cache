@@ -13,13 +13,23 @@ internal abstract class CacheBase : ICache
 
     protected CacheBase(IManagedCacheMonitor cacheMonitor, IPersistLoader persistLoader, IFetchQueue fetchQueue, CacheOptions options, ILogger logger = null)
     {
-        if (options.MaxConcurrentFetchCount <= 0) throw new InvalidOperationException($"Min value for {nameof(options.MaxConcurrentFetchCount)} is 1.");
+        ValidateOptions(options);
 
         _cacheMonitor = cacheMonitor;
         _persistLoader = persistLoader;
         _fetchQueue = fetchQueue;
         _options = options;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Throws when <paramref name="options"/> cannot run a cache. A cache that builds parts of its own from the
+    /// options, before this base constructor runs, calls it first so the setting is reported the same way.
+    /// </summary>
+    protected static CacheOptions ValidateOptions(CacheOptions options)
+    {
+        if (options.MaxConcurrentFetchCount <= 0) throw new InvalidOperationException($"Min value for {nameof(options.MaxConcurrentFetchCount)} is 1.");
+        return options;
     }
 
     public event EventHandler<DataSetEventArgs> DataSetEvent;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Tharga.Cache.Tests.Helper;
 using Xunit;
 

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
@@ -14,6 +14,8 @@ namespace Tharga.Cache.Redis.Tests;
 public class RedisServerTests : IAsyncLifetime
 {
     private const string ConnectionStringVariable = "THARGA_CACHE_TEST_REDIS";
+    private const string TenantPart = "Tenant";
+    private const string ItemPart = "Item";
     private static readonly TimeSpan FreshSpan = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan TouchDelay = TimeSpan.FromMilliseconds(1100);
 
@@ -151,6 +153,52 @@ public class RedisServerTests : IAsyncLifetime
         //Assert
         result.Select(x => x.Data).Should().Equal(new TestItem("value"), null, new TestItem("value"));
     }
+
+    [Fact]
+    public async Task Find_returns_every_entry_with_the_key_parts()
+    {
+        //Arrange
+        SkipWithoutServer();
+        var tenant = Guid.NewGuid().ToString("N");
+        await Cache.SetAsync(TenantKey(tenant, "1"), new TestItem("one"));
+        await Cache.SetAsync(TenantKey(tenant, "2"), new TestItem("two"));
+        await Cache.SetAsync(TenantKey($"other-{tenant}", "3"), new TestItem("three"));
+
+        //Act
+        var found = new List<(Key Key, CacheItem<TestItem> CacheItem)>();
+        await foreach (var item in Persist.FindAsync<TestItem>(KeyBuilder.Set(TenantPart, tenant)))
+        {
+            found.Add(item);
+        }
+
+        //Assert
+        found.Select(x => x.CacheItem.Data.Value).Should().BeEquivalentTo("one", "two");
+        found.Should().OnlyContain(x => x.Key.KeyParts[TenantPart] == tenant && x.Key.Value.StartsWith($"{nameof(TestItem)}."));
+        await Cache.DropAsync<TestItem>(KeyBuilder.Set(TenantPart, tenant));
+        await Cache.DropAsync<TestItem>(KeyBuilder.Set(TenantPart, $"other-{tenant}"));
+    }
+
+    [Fact]
+    public async Task Drop_by_key_parts_removes_only_the_matching_entries()
+    {
+        //Arrange
+        SkipWithoutServer();
+        var tenant = Guid.NewGuid().ToString("N");
+        await Cache.SetAsync(TenantKey(tenant, "1"), new TestItem("one"));
+        await Cache.SetAsync(TenantKey(tenant, "2"), new TestItem("two"));
+        await Cache.SetAsync(TenantKey($"other-{tenant}", "3"), new TestItem("three"));
+
+        //Act
+        var dropped = await Cache.DropAsync<TestItem>(KeyBuilder.Set(TenantPart, tenant));
+
+        //Assert
+        dropped.Should().Be(2);
+        (await Cache.PeekAsync<TestItem>(TenantKey(tenant, "1"))).Should().BeNull();
+        (await Cache.PeekAsync<TestItem>(TenantKey($"other-{tenant}", "3"))).Should().NotBeNull();
+        await Cache.DropAsync<TestItem>(KeyBuilder.Set(TenantPart, $"other-{tenant}"));
+    }
+
+    private static Key TenantKey(string tenant, string item) => KeyBuilder.Set(TenantPart, tenant).Set(ItemPart, item);
 
     private void SkipWithoutServer()
     {
